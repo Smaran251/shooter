@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chick Collector Shooter</title>
+    <!-- Load Tailwind CSS for modern styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for the game area */
+        #game-area {
+            width: 95vw;
+            max-width: 800px;
+            height: 400px;
+            overflow: hidden;
+            position: relative;
+            border-radius: 12px;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.2);
+            margin: 20px auto;
+            background-color: #f0fdf4; /* Pale green base */
+            border: 4px solid #34d399;
+        }
+
+        /* Base styles for all game objects */
+        .game-object {
+            position: absolute;
+            transition: background-color 0.1s;
+        }
+
+        /* Player Sprite (Avg Walker) */
+        #walker {
+            width: 50px;
+            height: 70px;
+            background-color: #9333ea; /* Deep Purple */
+            bottom: 0;
+            left: 50px;
+            border-radius: 8px 8px 0 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            color: white;
+            z-index: 10;
+        }
+
+        /* Collectible Sprite (Chick) */
+        .chick {
+            width: 30px;
+            height: 30px;
+            background-color: #facc15; /* Yellow */
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            bottom: 0;
+            z-index: 5;
+            animation: pulse 1.5s infinite;
+        }
+
+        /* Obstacle Sprite */
+        .obstacle {
+            width: 40px;
+            height: 40px;
+            background-color: #ef4444; /* Red */
+            bottom: 0;
+            border-radius: 6px;
+            z-index: 5;
+        }
+
+        /* NEW: Arrow/Projectile Sprite */
+        .arrow {
+            width: 25px;
+            height: 5px;
+            background-color: #3b82f6; /* Blue projectile */
+            border-radius: 2px;
+            z-index: 12;
+            font-size: 14px;
+            text-align: center;
+            line-height: 5px;
+        }
+
+        /* Animation for Chick pulse */
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+        }
+
+        /* Styles for the ground */
+        #ground {
+            position: absolute;
+            bottom: 0;
+            width: 100%;
+            height: 10px;
+            background-color: #34d399; /* Emerald Green */
+            z-index: 15;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex flex-col items-center justify-center min-h-screen font-sans">
+
+    <div id="game-container" class="text-center">
+        <h1 class="text-3xl font-bold mb-4 text-purple-700">Chick Collector Shooter</h1>
+
+        <!-- Score and Instructions -->
+        <div class="mb-4 flex justify-around w-full max-w-sm mx-auto">
+            <div id="score-display" class="text-xl font-semibold text-gray-700 p-2 bg-white rounded-lg shadow-md">Score: 0</div>
+            <button id="start-button" class="px-6 py-2 bg-blue-500 text-white font-bold rounded-lg shadow-lg hover:bg-blue-600 transition duration-150">Start Game (Press Space)</button>
+        </div>
+
+        <div id="game-area">
+            <!-- Player -->
+            <div id="walker">🚶</div>
+            <!-- Ground Line (for visual only) -->
+            <div id="ground"></div>
+            
+            <!-- Game Over Message -->
+            <div id="game-over" class="hidden absolute inset-0 bg-black bg-opacity-70 flex flex-col items-center justify-center text-white p-4 rounded-lg">
+                <h2 class="text-4xl font-extrabold mb-4">GAME OVER!</h2>
+                <p class="text-2xl mb-6">Final Score: <span id="final-score" class="font-bold text-yellow-400">0</span></p>
+                <button id="restart-button" class="px-8 py-3 bg-red-600 text-white font-bold rounded-lg shadow-xl hover:bg-red-700 transition duration-150">Restart</button>
+            </div>
+        </div>
+        
+        <p class="mt-4 text-sm text-gray-600">
+            **Controls:** Press **SPACEBAR** to **JUMP** | Press **A** to **SHOOT** (➡️)
+            Collect the 🐥 **Chicks** for points, and destroy the 🔴 **Obstacles**!
+        </p>
+    </div>
+
+    <script>
+        // --- GAME CONSTANTS AND STATE ---
+        const GAME_AREA = document.getElementById('game-area');
+        const WALKER = document.getElementById('walker');
+        const SCORE_DISPLAY = document.getElementById('score-display');
+        const FINAL_SCORE_DISPLAY = document.getElementById('final-score');
+        const GAME_OVER_SCREEN = document.getElementById('game-over');
+        const START_BUTTON = document.getElementById('start-button');
+        const RESTART_BUTTON = document.getElementById('restart-button');
+
+        const GROUND_Y = 0; // The bottom edge of the game area
+        const WALKER_HEIGHT = 70;
+        const WALKER_WIDTH = 50;
+        const OBJECT_SPEED = 4; // How fast obstacles and chicks scroll left
+        const ARROW_SPEED = 10; // Speed of the projectile
+        const JUMP_VELOCITY = 20; 
+        const GRAVITY = 0.7;    
+        const MAX_Y = 400 - WALKER_HEIGHT; 
+
+        let score = 0;
+        let walkerY = 0;
+        let walkerYSpeed = 0;
+        let isJumping = false;
+        let gameRunning = false;
+        let lastObstacleTime = 0;
+        let lastChickTime = 0;
+        let spawnInterval = 1000; 
+        let lastShootTime = 0;
+        const SHOOT_COOLDOWN = 300; // milliseconds between shots
+
+        // --- GAME UTILITIES ---
+
+        function checkCollision(objA, objB) {
+            const rectA = objA.getBoundingClientRect();
+            const rectB = objB.getBoundingClientRect();
+            
+            // Check for overlap
+            return (
+                rectA.left < rectB.right &&
+                rectA.right > rectB.left &&
+                rectA.top < rectB.bottom &&
+                rectA.bottom > rectB.top
+            );
+        }
+
+        // --- OBJECT CREATION ---
+
+        function createObject(type) {
+            const obj = document.createElement('div');
+            obj.classList.add('game-object', type);
+            
+            // Set position based on type
+            if (type === 'arrow') {
+                obj.classList.add('arrow');
+                // Start the arrow at the center-right of the walker
+                obj.style.bottom = (walkerY + WALKER_HEIGHT / 2 - 2.5) + 'px'; // -2.5 is half the arrow height
+                obj.style.left = (parseFloat(WALKER.style.left) + WALKER_WIDTH) + 'px'; 
+                obj.innerHTML = '➡️';
+            } else if (type === 'chick') {
+                obj.innerHTML = '🐥';
+                obj.dataset.collected = 'false';
+                // Random height for chick
+                const randomY = Math.floor(Math.random() * 100) + 50; 
+                obj.style.bottom = randomY + 'px';
+                obj.style.left = GAME_AREA.offsetWidth + 'px'; 
+            } else { // obstacle
+                obj.innerHTML = '🔴';
+                obj.style.bottom = GROUND_Y + 'px';
+                obj.style.left = GAME_AREA.offsetWidth + 'px'; 
+            }
+            
+            GAME_AREA.appendChild(obj);
+            return obj;
+        }
+
+        // --- GAME LOOP AND UPDATES ---
+
+        function updateWalker() {
+            if (gameRunning) {
+                // Apply gravity
+                walkerYSpeed -= GRAVITY;
+                walkerY += walkerYSpeed;
+
+                // Ground collision detection (hit the ground)
+                if (walkerY <= GROUND_Y) {
+                    walkerY = GROUND_Y;
+                    walkerYSpeed = 0;
+                    isJumping = false;
+                    WALKER.style.backgroundColor = '#9333ea'; // Normal color
+                } else {
+                    WALKER.style.backgroundColor = '#c084fc'; // Jump color
+                }
+
+                // Ceiling detection (just in case)
+                if (walkerY > MAX_Y) {
+                    walkerY = MAX_Y;
+                    walkerYSpeed = 0;
+                }
+
+                WALKER.style.bottom = walkerY + 'px';
+            }
+        }
+
+        function updateObjects(timestamp) {
+            if (!gameRunning) return;
+
+            // Spawn Obstacles
+            if (timestamp - lastObstacleTime > spawnInterval) {
+                createObject('obstacle'); 
+                lastObstacleTime = timestamp;
+                spawnInterval = Math.random() * 1500 + 1000;
+            }
+
+            // Spawn Chicks
+            if (timestamp - lastChickTime > 3000) { 
+                createObject('chick');
+                lastChickTime = timestamp;
+            }
+
+            const objects = document.querySelectorAll('.game-object:not(#walker)');
+            const obstacles = [];
+            
+            objects.forEach(obj => {
+                let currentX = parseFloat(obj.style.left);
+                
+                // 1. OBJECT MOVEMENT
+                if (obj.classList.contains('arrow')) {
+                    // Arrows move right quickly
+                    obj.style.left = (currentX + ARROW_SPEED) + 'px';
+                } else {
+                    // Obstacles and Chicks move left
+                    obj.style.left = (currentX - OBJECT_SPEED) + 'px';
+                }
+                
+                // 2. STORE OBSTACLES FOR COLLISION CHECK
+                if (obj.classList.contains('obstacle')) {
+                    obstacles.push(obj);
+                }
+
+                // 3. CLEANUP objects that leave the screen
+                if (currentX < -100 || currentX > GAME_AREA.offsetWidth + 100) {
+                    obj.remove();
+                    return; // Skip remaining collision checks for this removed object
+                }
+
+                // 4. PLAYER COLLISION (Only for Chick/Obstacle)
+                if (!obj.classList.contains('arrow') && checkCollision(WALKER, obj)) {
+                    if (obj.classList.contains('obstacle')) {
+                        // WALKER HIT OBSTACLE: Game Over
+                        gameOver();
+                    } else if (obj.classList.contains('chick') && obj.dataset.collected === 'false') {
+                        // COLLECTED CHICK
+                        score += 10;
+                        SCORE_DISPLAY.textContent = `Score: ${score}`;
+                        obj.dataset.collected = 'true';
+                        obj.innerHTML = '✨';
+                        obj.style.backgroundColor = '#34d399'; 
+                        setTimeout(() => obj.remove(), 100); 
+                    }
+                }
+            });
+            
+            // 5. PROJECTILE COLLISION (Check Arrows vs. Obstacles)
+            document.querySelectorAll('.arrow').forEach(arrow => {
+                obstacles.forEach(obstacle => {
+                    if (checkCollision(arrow, obstacle)) {
+                        // ARROW HIT OBSTACLE: Destroy both
+                        score += 5; // Small bonus for destroying
+                        SCORE_DISPLAY.textContent = `Score: ${score}`;
+                        arrow.remove();
+                        obstacle.remove();
+                    }
+                });
+            });
+        }
+
+        function gameLoop(timestamp) {
+            updateWalker();
+            updateObjects(timestamp);
+            if (gameRunning) {
+                requestAnimationFrame(gameLoop);
+            }
+        }
+
+        // --- GAME FLOW CONTROLS ---
+
+        function startGame() {
+            if (gameRunning) return;
+
+            gameRunning = true;
+            score = 0;
+            walkerY = GROUND_Y;
+            walkerYSpeed = 0;
+            isJumping = false;
+
+            // Hide game over and start button
+            GAME_OVER_SCREEN.classList.add('hidden');
+            START_BUTTON.classList.add('hidden');
+            SCORE_DISPLAY.textContent = 'Score: 0';
+
+            // Clear existing objects
+            document.querySelectorAll('.game-object:not(#walker)').forEach(obj => obj.remove());
+
+            // Start the loop
+            lastObstacleTime = performance.now();
+            lastChickTime = performance.now();
+            lastShootTime = 0; // Reset shoot cooldown
+            requestAnimationFrame(gameLoop);
+        }
+
+        function gameOver() {
+            gameRunning = false;
+            FINAL_SCORE_DISPLAY.textContent = score;
+            GAME_OVER_SCREEN.classList.remove('hidden');
+        }
+
+        function handleJump() {
+            if (!isJumping && gameRunning) {
+                walkerYSpeed = JUMP_VELOCITY;
+                isJumping = true;
+            }
+        }
+        
+        function handleShoot(timestamp) {
+            // Implement simple cooldown to prevent spamming
+            if (gameRunning && (timestamp - lastShootTime > SHOOT_COOLDOWN)) {
+                createObject('arrow');
+                lastShootTime = timestamp;
+            }
+        }
+        
+        // --- EVENT LISTENERS ---
+
+        document.addEventListener('keydown', (e) => {
+            // Prevent scrolling the page when using controls
+            if (e.code === 'Space' || e.code === 'KeyA') {
+                e.preventDefault(); 
+            }
+
+            // Handle START/JUMP
+            if (e.code === 'Space') {
+                if (!gameRunning) {
+                    startGame();
+                } else {
+                    handleJump();
+                }
+            }
+            
+            // Handle SHOOT
+            if (e.code === 'KeyA') {
+                handleShoot(performance.now());
+            }
+        });
+
+        // Touch listener for mobile jumping
+        GAME_AREA.addEventListener('touchstart', (e) => {
+             e.preventDefault(); 
+             if (!gameRunning) {
+                startGame();
+            } else {
+                handleJump();
+            }
+        });
+
+        START_BUTTON.addEventListener('click', startGame);
+        RESTART_BUTTON.addEventListener('click', startGame);
+
+    </script>
+</body>
+</html>
